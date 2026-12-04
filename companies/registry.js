@@ -1,10 +1,11 @@
-import { Home, Wallet, Dumbbell, Briefcase, Brain, ShoppingBasket } from "lucide-react";
+import { Home, Wallet, Dumbbell, Briefcase, Brain, ShoppingBasket, Compass } from "lucide-react";
 import * as beit from "./beit-hadash/model";
 import * as kesef from "./kesef/model";
 import * as career from "./avoda/model";
 import * as health from "./health/model";
 import * as wellbeing from "./nefesh/model";
 import * as household from "./household/model";
+import * as masloul from "./masloul/model";
 
 /*
   כל תת-חברה מרשמת את עצמה כאן:
@@ -30,4 +31,6 @@ export const COMPANIES = [
   // כל עוד ה-SQL המוצע לא הופעל בפועל על Supabase, RBAC לא פעיל, ולכן זו מתנהגת כמו כל תת-חברה
   // אחרת: owner יחיד, בלי הבחנה בין משתמשים בפועל (ראה lib/workspace.js "not_enabled").
   { slug: "household", name: "משק בית", icon: ShoppingBasket, active: true, storeKey: household.STORE_KEY, init: household.INIT, summarize: household.summarize },
+  // מסלול 2027–2031: חברה אישית (לא משותפת), מקשרת יעדים מכל התחומים. ראה companies/masloul/plan.mjs.
+  { slug: "masloul", name: "מסלול 2027–2031", icon: Compass, active: true, storeKey: masloul.STORE_KEY, init: masloul.INIT, summarize: masloul.summarize },
 ];
