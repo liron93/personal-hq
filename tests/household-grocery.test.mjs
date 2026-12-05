@@ -950,3 +950,42 @@ test("groupByRoute: פריט עם קטגוריה לא מוכרת מוצג תחת
   assert.deepEqual(groups.map(g => g.category), ["אחר"]);
   assert.equal(groups[0].items.length, 2);
 });
+
+test("rememberedCategory: פריט שסווג בעבר חוזר לאותה קטגוריה, גם בסדר מילים אחר, וגובר על זיהוי אוטומטי", async () => {
+  const { rememberedCategory, quickAddItem, addItem, createGroceryState } = await import("../companies/household/grocery-model.js");
+  let s = createGroceryState();
+  s = { ...s, history: [
+    { id: "h1", name: "ביצים חופש", category: "קירור", purchasedAt: "2026-11-01T10:00:00Z" },
+    { id: "h2", name: "חופש ביצים", category: "יבשים ומזווה", purchasedAt: "2026-12-01T10:00:00Z" },
+    { id: "h3", name: "משהו", category: "אחר", purchasedAt: "2026-12-02T10:00:00Z" },
+  ] };
+  assert.equal(rememberedCategory(s, "ביצים חופש"), "יבשים ומזווה", "העדכנית גוברת");
+  assert.equal(rememberedCategory(s, "לא קיים"), null);
+  const added = quickAddItem(s, "חופש  ביצים");
+  assert.equal(added.items.at(-1).category, "יבשים ומזווה");
+  assert.equal(added.items.at(-1).categoryAuto, true);
+  const manual = addItem(s, { name: "ביצים חופש", category: "ניקיון" });
+  assert.equal(manual.items.at(-1).category, "ניקיון", "בחירה ידנית עכשיו גוברת על הזיכרון");
+});
+
+test("rememberedCategory: קטגוריה אמיתית מועדפת על 'אחר', ושינוי ידני של פריט ברשימה נזכר", async () => {
+  const { rememberedCategory, quickAddItem, updateItem, removeItem, createGroceryState } = await import("../companies/household/grocery-model.js");
+  let s = createGroceryState();
+  s = { ...s, history: [{ id: "a", name: "טחינה", category: "יבשים ומזווה", purchasedAt: "2026-10-01T10:00:00Z" }, { id: "b", name: "טחינה", category: "אחר", purchasedAt: "2026-12-01T10:00:00Z" }] };
+  assert.equal(rememberedCategory(s, "טחינה"), "יבשים ומזווה");
+  s = quickAddItem(createGroceryState(), "אבקת כביסה מיוחדת");
+  const id = s.items[0].id;
+  s = updateItem(s, id, { category: "טיפוח" });
+  s = removeItem(s, id);
+  assert.equal(rememberedCategory(s, "אבקת כביסה מיוחדת"), null, "פריט שנמחק מהרשימה ולא נקנה לא נשמר בזיכרון");
+});
+
+test("detectCategory: מילת מפתח שנלמדה לשם מלא גוברת על מילת ברירת מחדל קצרה", async () => {
+  const { detectCategory, addCategoryKeyword, DEFAULT_CATEGORY_DICT } = await import("../companies/household/grocery-model.js");
+  const short = Object.keys(DEFAULT_CATEGORY_DICT).find(k => k.length >= 2);
+  const defaultCat = DEFAULT_CATEGORY_DICT[short];
+  const other = ["פירות וירקות", "טיפוח"].find(c => c !== defaultCat);
+  const dict = addCategoryKeyword(DEFAULT_CATEGORY_DICT, `${short} מיוחד`, other);
+  assert.equal(detectCategory(`${short} מיוחד`, dict), other);
+  assert.equal(detectCategory(short, dict), defaultCat);
+});

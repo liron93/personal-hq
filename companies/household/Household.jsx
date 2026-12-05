@@ -16,7 +16,7 @@ import {
   groceryAlerts, INSUFFICIENT_DATA,
   knownStores, logReceipt, updateReceiptImages, removeReceiptRecord, storeTotals, mostPurchasedProducts, mostPurchasedCategories, cheapestStoreSeen,
   monthlyProductBreakdown, nowMonth,
-  productDisplayName, isGenericIdentity, productHistory, productPriceSummary, knownProducts, identityMismatchWarning, findSimilarProduct, productKey, productMergeCandidates, mergeProductIdentity,
+  productDisplayName, isGenericIdentity, productHistory, productPriceSummary, knownProducts, identityMismatchWarning, findSimilarProduct, productKey, productMergeCandidates, mergeProductIdentity, rememberedCategory,
 } from "./grocery-model";
 import { addVoucher, updateVoucher, removeVoucher, remainingAmount, sortVouchers, totalRemaining } from "./vouchers-model";
 // רכיב תמונות גנרי, מרחב-משותף, שאול מ"בית חדש" (companies/beit-hadash) בכוונה — ראה תיאור ה-PR:
@@ -380,9 +380,9 @@ function QuickAdd({ items, names, recent, onQuickAdd, onOpenForm }) {
   );
 }
 
-function FullAddForm({ dict, items, known, names, onAdd, onClose }) {
+function FullAddForm({ dict, items, history, known, names, onAdd, onClose }) {
   const [f, setF] = useState({ name: "", qty: "", category: "", priority: "רגיל", note: "", brand: "", variant: "" });
-  const detected = f.name.trim() ? detectCategory(f.name, dict) : "";
+  const detected = f.name.trim() ? rememberedCategory({ items, history }, f.name) || detectCategory(f.name, dict) : "";
   const duplicate = f.name.trim() ? findActiveDuplicate(items, f.name, { brand: f.brand, variant: f.variant }) : null;
   // דווח (Liron): אותו מוצר נרשם בכמה ניסוחים ("אפונה עדינה" מול "אפונה עדינה קפואה")
   // ופוצל בטעות להיסטוריות נפרדות. לא ממזגים בשקט - רק מציעים, עם אישור מפורש.
@@ -469,7 +469,7 @@ function ShoppingList({ g, setGrocery }) {
       </section>
 
       <QuickAdd items={g.items} names={productNames} recent={recentItems} onQuickAdd={onQuickAdd} onOpenForm={() => setShowFullForm(s => !s)} />
-      {showFullForm && <FullAddForm dict={g.categoryDict} items={g.items} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
+      {showFullForm && <FullAddForm dict={g.categoryDict} items={g.items} history={g.history} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
       <datalist id="household-known-stores">{knownStores(g).map(s => <option key={s} value={s} />)}</datalist>
 
       <div className={css.listToolbar}>
