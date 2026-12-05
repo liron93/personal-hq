@@ -16,7 +16,7 @@ import {
   groceryAlerts, INSUFFICIENT_DATA,
   knownStores, logReceipt, updateReceiptImages, removeReceiptRecord, storeTotals, mostPurchasedProducts, mostPurchasedCategories, cheapestStoreSeen,
   monthlyProductBreakdown, nowMonth,
-  productDisplayName, isGenericIdentity, productHistory, productPriceSummary, knownProducts, identityMismatchWarning, findSimilarProduct, productKey, productMergeCandidates, mergeProductIdentity,
+  productDisplayName, isGenericIdentity, productHistory, productPriceSummary, knownProducts, identityMismatchWarning, findSimilarProduct, productKey, productMergeCandidates, mergeProductIdentity, rememberedCategory,
 } from "./grocery-model";
 import { addVoucher, updateVoucher, removeVoucher, remainingAmount, sortVouchers, totalRemaining } from "./vouchers-model";
 // רכיב תמונות גנרי, מרחב-משותף, שאול מ"בית חדש" (companies/beit-hadash) בכוונה — ראה תיאור ה-PR:
@@ -332,16 +332,22 @@ function ItemRow({ item, onUpdate, onDelete, onPurchase, onRestore, purchased, l
 // השלמה אוטומטית משלנו במקום <datalist>: ב-datalist במובייל ההצעות לא מופיעות/נפתחות בצד שמאל.
 function NameSuggest({ names, value, onChange, onPick, onEnter, ...rest }) {
   const [open, setOpen] = useState(false);
+  const inputRef = useRef(null);
+  const closeTimer = useRef(null);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+  const pick = n => { clearTimeout(closeTimer.current); onPick(n); setOpen(false); inputRef.current?.focus(); };
   const q = value.trim();
   const matches = q ? names.filter(n => n !== q && n.includes(q)).slice(0, 6) : [];
   return (
     <div className={css.suggestWrap}>
-      <input {...rest} autoComplete="off" value={value} onChange={e => { onChange(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+      {/* דווח (Liron): במובייל לחיצה על הצעה לא עשתה כלום - ה-blur של השדה סגר את הרשימה לפני שה-click הגיע.
+          לכן: mousedown על הצעה לא מוריד פוקוס, והסגירה ב-blur מתעכבת מעט כדי שהבחירה תספיק לקרות. */}
+      <input {...rest} ref={inputRef} autoComplete="off" value={value} onChange={e => { onChange(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)} onBlur={() => { closeTimer.current = setTimeout(() => setOpen(false), 200); }}
         onKeyDown={e => { if (e.key === "Enter") { setOpen(false); onEnter && onEnter(); } }} />
       {open && matches.length > 0 && (
         <ul className={css.suggestList} role="listbox">
-          {matches.map(n => <li key={n}><button type="button" role="option" onPointerDown={e => e.preventDefault()} onClick={() => { onPick(n); setOpen(false); }}>{n}</button></li>)}
+          {matches.map(n => <li key={n}><button type="button" role="option" onMouseDown={e => e.preventDefault()} onClick={() => pick(n)}>{n}</button></li>)}
         </ul>
       )}
     </div>
@@ -374,9 +380,9 @@ function QuickAdd({ items, names, recent, onQuickAdd, onOpenForm }) {
   );
 }
 
-function FullAddForm({ dict, items, known, names, onAdd, onClose }) {
+function FullAddForm({ dict, items, history, known, names, onAdd, onClose }) {
   const [f, setF] = useState({ name: "", qty: "", category: "", priority: "רגיל", note: "", brand: "", variant: "" });
-  const detected = f.name.trim() ? detectCategory(f.name, dict) : "";
+  const detected = f.name.trim() ? rememberedCategory({ items, history }, f.name) || detectCategory(f.name, dict) : "";
   const duplicate = f.name.trim() ? findActiveDuplicate(items, f.name, { brand: f.brand, variant: f.variant }) : null;
   // דווח (Liron): אותו מוצר נרשם בכמה ניסוחים ("אפונה עדינה" מול "אפונה עדינה קפואה")
   // ופוצל בטעות להיסטוריות נפרדות. לא ממזגים בשקט - רק מציעים, עם אישור מפורש.
@@ -463,7 +469,7 @@ function ShoppingList({ g, setGrocery }) {
       </section>
 
       <QuickAdd items={g.items} names={productNames} recent={recentItems} onQuickAdd={onQuickAdd} onOpenForm={() => setShowFullForm(s => !s)} />
-      {showFullForm && <FullAddForm dict={g.categoryDict} items={g.items} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
+      {showFullForm && <FullAddForm dict={g.categoryDict} items={g.items} history={g.history} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
       <datalist id="household-known-stores">{knownStores(g).map(s => <option key={s} value={s} />)}</datalist>
 
       <div className={css.listToolbar}>
@@ -1253,16 +1259,16 @@ function Vouchers({ g, setGrocery }) {
 // הפריט נראה נוסף אצל מי שהוסיף (הוא כבר ב-state המקומי ובלוקל-סטורג' שלו/ה), אבל
 // מעולם לא הגיע בפועל לענן - אז לעולם לא יופיע אצל מישהו אחר, ולא עוזר "לרענן".
 const SYNC_LABEL = {
-  "sync-error": "לא נשמר לענן - השינוי האחרון עדיין רק אצלך במכשיר הזה.",
-  "conflict": "מישהו אחר עדכן בינתיים - הרשימה רועננה, נסו שוב את השינוי האחרון.",
+  "sync-error": "עוד לא נשמר בענן - השינוי שמור במכשיר הזה, וננסה שוב אוטומטית.",
+  "conflict": "לא הצלחנו למזג עם עדכון של מישהו אחר - ננסה שוב אוטומטית.",
   "read-only": "אין לך הרשאת עריכה למשק הבית - רואים בלבד.",
 };
 
 // מיזוג שינויים של שני עורכים במקביל + בדיקת עדכון כל 20 שניות וכשחוזרים לאפליקציה (ראו merge.mjs).
-const HOUSEHOLD_SYNC = { merge: mergeHousehold, refreshMs: 20000 };
+const HOUSEHOLD_SYNC = { merge: mergeHousehold, refreshMs: 15000 };
 
 export default function Household() {
-  const { data: d, setData: setD, ready, reload, status, sync, syncError, retrySync } = useStore(STORE_KEY, INIT, HOUSEHOLD_SYNC);
+  const { data: d, setData: setD, ready, reload, status, sync, syncError, retrySync, shared } = useStore(STORE_KEY, INIT, HOUSEHOLD_SYNC);
   const [sub, setSub] = useState("list"); // list | receipt | byStore | savings | vouchers
 
   // תאימות אחורה: משלים שדות חסרים בנתונים ישנים בלי לדרוס שום דבר קיים.
@@ -1272,6 +1278,8 @@ export default function Household() {
     if (next !== d) setD(next);
   }, [d, setD]);
 
+  // טעינה שנכשלה (רשת / אימות הרשאות) - לא "טוען…" לנצח, אלא הודעה וניסיון חוזר.
+  if (status === "error" && !d) return <div role="alert" style={{ fontSize: 14, color: RUST, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>לא ניתן לטעון את הרשימה כרגע. בדקו חיבור ונסו שוב.<button onClick={reload} style={{ border: "none", background: "transparent", color: RUST, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: 14 }}>ניסיון חוזר</button></div>;
   if (!ready || !d) return <p style={{ fontSize: 14, color: MUTED }}>טוען…</p>;
   const g = ensureHousehold(d);
   const refreshing = status === "loading";
@@ -1283,7 +1291,7 @@ export default function Household() {
       {syncIssue && (
         <div role="alert" style={{ background: "#FEF3F2", border: `1px solid ${RUST}`, color: RUST, borderRadius: 2, padding: "8px 12px", marginBottom: 12, fontSize: 13, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ flex: 1, minWidth: 0 }}>{syncIssue}{syncError ? ` (${syncError})` : ""}</span>
-          <button onClick={() => { retrySync(); reload(); }} style={{ border: "none", background: "transparent", color: RUST, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: 13, flexShrink: 0 }}>ניסיון חוזר</button>
+          <button onClick={retrySync} style={{ border: "none", background: "transparent", color: RUST, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: 13, flexShrink: 0 }}>ניסיון חוזר</button>
         </div>
       )}
       <nav className={css.householdNav} aria-label="ניווט משק בית">
@@ -1299,6 +1307,10 @@ export default function Household() {
           className={css.refreshButton} style={{ cursor: refreshing ? "not-allowed" : "pointer", opacity: refreshing ? 0.6 : 1 }}>
           <RefreshCw size={13} />{refreshing ? "מרענן…" : "רענון"}
         </button>
+        {/* חיווי שמירה גלוי תמיד: כדי שאפשר יהיה לדעת שפריט באמת הגיע לענן ולא רק למכשיר. */}
+        <span role="status" aria-live="polite" className={css.syncPill} data-state={sync}>{sync === "syncing" ? "שומר…" : sync === "synced" ? "נשמר ✓" : sync === "local" ? "שמור במכשיר" : ""}</span>
+        {/* אבחון: אם במכשיר הזה הרשימה לא מנותבת למרחב המשותף, מה שנרשם כאן לא יגיע לאף אחד אחר. עדיף לראות את זה מאשר לנחש. */}
+        {!shared && sync !== "local" && <span className={css.syncPill} data-state="personal">רשימה אישית (לא משותפת)</span>}
       </nav>
       {sub === "list" && <ShoppingList g={g} setGrocery={setD} />}
       {sub === "receipt" && <ReceiptForm g={g} setGrocery={setD} />}
