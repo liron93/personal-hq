@@ -9,6 +9,7 @@ export const INIT = {
   plan: [],
   tasks: [],
   updates: [],
+  evening: { options: {}, nights: [] }, // תוכנית ערב (evening.mjs); נתונים ישנים בלי השדה מנורמלים שם
 };
 const weekStart = () => { const d = new Date(); const day = d.getDay(); d.setDate(d.getDate() - day); d.setHours(0, 0, 0, 0); return d; };
 const isThisWeek = value => new Date(value + "T12:00") >= weekStart();
