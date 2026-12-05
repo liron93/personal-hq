@@ -943,3 +943,10 @@ test("שחזור עם מזהה לא קיים לא משנה כלום", () => {
   const state = grocery.createGroceryState();
   assert.equal(grocery.restoreToList(state, "no-such-id"), state);
 });
+
+test("groupByRoute: פריט עם קטגוריה לא מוכרת מוצג תחת 'אחר' ולא נעלם מהתצוגה", () => {
+  const items = [{ id: "1", name: "ביצים", category: "קטגוריה-ישנה", priority: "רגיל" }, { id: "2", name: "חלב", category: undefined, priority: "רגיל" }];
+  const groups = groupByRoute(items);
+  assert.deepEqual(groups.map(g => g.category), ["אחר"]);
+  assert.equal(groups[0].items.length, 2);
+});

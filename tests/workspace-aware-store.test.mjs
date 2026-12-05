@@ -304,12 +304,16 @@ test("a local copy is uploaded when the row is missing only for a writer, and on
   assert.deepEqual(db.writes().map(w => w.kind), ["insert"]);
 });
 
-test("a transient failure while resolving access is not cached, and falls back to today's behavior meanwhile", async () => {
+// שונה (משק בית, "היא רושמת ואני לא רואה"): בעבר כשל זמני בבירור ההרשאות הפנה מפתח משותף לשורה האישית
+// (company_state) - עריכה של שותף/ה נשמרה במקום שאף אחד אחר לא רואה. עכשיו מפתח משותף נכשל סגור; מפתח אישי כרגיל.
+test("a transient failure while resolving access is not cached; shared keys fail closed meanwhile, personal keys work as before", async () => {
   reset(); const bad = fakeDb({ failWorkspaces: true, members: { [PARTNER]: { caps: caps("partner_full_finance") } } });
   const c = bad.client(PARTNER);
   const a1 = await resolveAccess(c);
   assert.deepEqual([a1.mode, a1.reason], ["restricted", "unavailable"]);
-  await saveWithClient(c, KESEF, { x: 1 });
+  assert.equal((await saveWithClient(c, KESEF, { x: 1 })).reason, "cloud-error");
+  assert.equal(bad.writes().length, 0);
+  await saveWithClient(c, HEALTH, { x: 1 });
   assert.equal(bad.writes().at(-1).table, "company_state");
   bad.flags.failWorkspaces = false;
   assert.equal((await resolveAccess(c)).mode, "member");
@@ -371,6 +375,43 @@ test("fetchRemoteChange: null when nothing changed, change once when another edi
   assert.deepEqual((await fetchRemoteChangeWithClient(lior, BEIT, false)).theirs, { n: 2 });
   assert.equal(await fetchRemoteChangeWithClient(lior, BEIT, false), null);
   assert.deepEqual(await saveWithClient(lior, BEIT, { n: 2 }), { synced: true }); // אימוץ הענן כמו שהוא לא כותב ולא יוצר התנגשות
+});
+
+test("unsynced local edits survive a reload: returned as pending (base + mine), and the local cache is not overwritten", async () => {
+  reset(); const db = fakeDb({ members: { [PARTNER]: { caps: caps("partner_full_finance_edit") }, [DESIGNER]: { caps: caps("designer_beit_hadash") } } });
+  db.putWs(BEIT, { items: ["base"] });
+  await loadWithClient(db.client(PARTNER), BEIT);
+  const cacheKey = localKey(`ws:${WS}:${BEIT}`, PARTNER);
+  ls.set(cacheKey, JSON.stringify({ items: ["base", "mine"] }));          // נשמר במכשיר, השמירה לענן לא הושלמה (האפליקציה נסגרה)
+  db.putWs(BEIT, { items: ["base", "other"] });                            // בינתיים מישהו אחר שמר
+  const reopened = db.client(PARTNER);                                     // client חדש = פתיחה מחדש של האפליקציה
+  const r = await loadStateWithClient(reopened, BEIT);
+  assert.deepEqual(r.value, { items: ["base", "other"] });
+  assert.deepEqual(r.pending, { base: { items: ["base"] }, mine: { items: ["base", "mine"] } });
+  assert.deepEqual(JSON.parse(ls.get(cacheKey)), { items: ["base", "mine"] }, "local edit is kept until merged and saved");
+  const again = await loadStateWithClient(db.client(PARTNER), BEIT);     // טעינה נוספת בלי מיזוג (למשל מסך המנכ"ל)
+  assert.deepEqual(again.pending.base, { items: ["base"] }, "base stays the last really-synced version");
+  // אחרי מיזוג (מה ש-useStore עושה עם merge) השמירה עוברת כעדכון רגיל
+  assert.deepEqual(await saveWithClient(reopened, BEIT, { items: ["base", "other", "mine"] }), { synced: true });
+});
+
+test("no pending when the local cache matches what was last synced", async () => {
+  reset(); const db = fakeDb({ members: { [PARTNER]: { caps: caps("partner_full_finance_edit") } } });
+  db.putWs(BEIT, { n: 1 });
+  await loadWithClient(db.client(PARTNER), BEIT);
+  db.putWs(BEIT, { n: 2 });
+  const r = await loadStateWithClient(db.client(PARTNER), BEIT);
+  assert.equal(r.pending, undefined);
+  assert.deepEqual(JSON.parse(ls.get(localKey(`ws:${WS}:${BEIT}`, PARTNER))), { n: 2 });
+});
+
+test("access cannot be verified (no saved access): a shared key fails closed - never read from or written to the personal row", async () => {
+  reset(); const db = fakeDb({ failWorkspaces: true, members: { [PARTNER]: { caps: caps("partner_full_finance_edit") } } });
+  const c = db.client(PARTNER);
+  await assert.rejects(() => loadStateWithClient(c, BEIT));
+  const r = await saveWithClient(c, BEIT, { items: ["x"] });
+  assert.deepEqual([r.synced, r.reason], [false, "cloud-error"]);
+  assert.equal(db.calls.filter(x => x.table === "company_state").length, 0);
 });
 
 test("fetchRemoteChange: personal keys and no session never fetch", async () => {

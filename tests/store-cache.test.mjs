@@ -28,10 +28,11 @@ const reset = () => store.clear();
 
 test("a different user on the same browser never receives the previous user's cache", async () => {
   reset(); const c = cloud();
-  await saveWithClient(c.client("A"), "hq:kesef:v1", { secret: "A's finances" });
-  const seenByB = await loadWithClient(c.client("B"), "hq:kesef:v1");
+  // מפתח אישי (לא משותף): ה-client המזויף כאן בלי טבלאות RBAC, ומפתח משותף נכשל סגור כשאי אפשר לאמת הרשאות.
+  await saveWithClient(c.client("A"), "hq:health:v1", { secret: "A's data" });
+  const seenByB = await loadWithClient(c.client("B"), "hq:health:v1");
   assert.equal(seenByB, null);
-  assert.equal(c.rows.has("B|hq:kesef:v1"), false); // וגם לא נכתב לענן תחת B
+  assert.equal(c.rows.has("B|hq:health:v1"), false); // וגם לא נכתב לענן תחת B
 });
 
 test("each user keeps their own offline copy, even when they alternate on one device", async () => {

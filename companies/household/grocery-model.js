@@ -458,7 +458,9 @@ export function sortItems(items) {
 /** קיבוץ לפי מסלול הקנייה (CATEGORIES בסדר), רק פריטים "צריך לקנות". קטגוריות ריקות לא מוצגות. */
 export function groupByRoute(items) {
   const sorted = sortItems(items);
-  return CATEGORIES.map(category => ({ category, items: sorted.filter(i => i.category === category) })).filter(g => g.items.length > 0);
+  // פריט עם קטגוריה לא מוכרת (נתון ישן/חיצוני) מוצג תחת "אחר" - לעולם לא נעלם מהתצוגה בזמן שהוא נספר במונה.
+  const routeOf = i => (CATEGORIES.includes(i.category) ? i.category : FALLBACK_CATEGORY);
+  return CATEGORIES.map(category => ({ category, items: sorted.filter(i => routeOf(i) === category) })).filter(g => g.items.length > 0);
 }
 
 export const FILTERS = Object.freeze(["all", "need", "purchased"]);
