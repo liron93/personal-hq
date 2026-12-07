@@ -42,6 +42,7 @@ const meta = {
   "beit-hadash": { icon: Home, tone: "orange", manager: "שקד" }, kesef: { icon: WalletCards, tone: "purple", manager: "שבתאי ואופק" },
   health: { icon: Dumbbell, tone: "green", manager: "גל" }, avoda: { icon: BriefcaseBusiness, tone: "blue", manager: "רועי" }, nefesh: { icon: HeartPulse, tone: "pink", manager: "אוריה" },
   household: { icon: ShoppingBasket, tone: "teal", manager: "מאיה" },
+  masloul: { tone: "blue", manager: "עמית" },
 };
 const money = value => new Intl.NumberFormat("he-IL", { style: "currency", currency: "ILS", maximumFractionDigits: 0 }).format(value || 0);
 function Flag({ flag }) { return <span className={`${styles.dot} ${flag === "amber" ? styles.dotAmber : flag === "green" ? styles.dotGreen : styles.dotNeutral}`} />; }
