@@ -11,3 +11,8 @@
 .syncPill{align-self:center;font-size:12px;color:var(--house-muted);white-space:nowrap;min-width:52px}.syncPill[data-state="synced"]{color:var(--house-green)}
 @media(max-width:640px){.syncPill{grid-column:1/-1;text-align:center}}
 .syncPill[data-state="personal"]{color:#b42318}
+
+.categoryHeader{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin-top:6px;padding:0 6px;border:0;background:transparent;color:var(--house-ink);font:inherit;font-size:15px;font-weight:800;text-align:right;cursor:pointer}
+.categoryHeader b{margin-inline-start:auto;min-width:24px;padding:1px 8px;border-radius:99px;background:var(--house-soft);color:#075942;font-size:12px;text-align:center}
+.toolbarButton{min-height:34px;padding:0 10px;border:1px solid var(--house-line);border-radius:9px;background:#fff;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.toolbarButton:disabled{opacity:.45;cursor:default}

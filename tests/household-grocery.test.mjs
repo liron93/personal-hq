@@ -989,3 +989,46 @@ test("detectCategory: מילת מפתח שנלמדה לשם מלא גוברת ע
   assert.equal(detectCategory(`${short} מיוחד`, dict), other);
   assert.equal(detectCategory(short, dict), defaultCat);
 });
+
+test("custom category: add, route before אחר, learned item, remove moves items to אחר", async () => {
+  const g = await import("../companies/household/grocery-model.js");
+  let s = g.addCategory(g.createGroceryState(), " מאפים ");
+  assert.deepEqual(g.categoriesOf(s).slice(-2), ["מאפים", "אחר"]);
+  assert.equal(g.addCategory(s, "מאפים"), s);
+  s = g.addItem(s, { name: "בורקס", category: "מאפים" });
+  assert.equal(s.items[0].category, "מאפים");
+  assert.equal(g.groupByRoute(s.items, g.categoriesOf(s))[0].category, "מאפים");
+  assert.equal(g.rememberedCategory(s, "בורקס"), "מאפים");
+  s = g.removeCategory(s, "מאפים");
+  assert.equal(s.items[0].category, "אחר");
+  assert.equal(g.removeCategory(s, "קירור"), s);
+});
+
+test("quantity: parsed from quick entry, remembered from the last purchase", async () => {
+  const g = await import("../companies/household/grocery-model.js");
+  assert.deepEqual(g.parseQuickEntry("ביצים 18"), { name: "ביצים", qty: 18 });
+  assert.deepEqual(g.parseQuickEntry("12 ביצים"), { name: "ביצים", qty: 12 });
+  assert.deepEqual(g.parseQuickEntry("חלב 3%"), { name: "חלב 3%", qty: null });
+  assert.deepEqual(g.parseQuickEntry("שמן 1 ליטר"), { name: "שמן 1 ליטר", qty: null });
+  assert.deepEqual(g.parseQuickEntry("מגבונים 72", ["מגבונים 72"]), { name: "מגבונים 72", qty: null });
+  let s = g.quickAddItem(g.createGroceryState(), "ביצים 18");
+  s = g.markPurchased(s, s.items[0].id);
+  s = g.quickAddItem(s, "ביצים");
+  assert.equal(s.items[0].qty, 18);
+  s = g.markPurchased(g.updateItem(s, s.items[0].id, { qty: 12 }), s.items[0].id, { purchasedAt: "2099-01-01T00:00:00.000Z" });
+  assert.deepEqual(g.pastQuantities(s.history, { name: "ביצים" }), [12, 18]);
+});
+
+test("monthlyAverages: averages over complete months, falls back to the current one", async () => {
+  const g = await import("../companies/household/grocery-model.js");
+  const buy = (month, qty, price = null) => ({ name: "ביצים", category: "קירור", qty, price, purchasedAt: `${month}-10T00:00:00.000Z` });
+  const history = [buy("2026-10", 12, 14), buy("2026-10", 18, 20), buy("2026-11", 18), buy("2026-12", 12)];
+  const r = g.monthlyAverages(history, "2026-12");
+  assert.equal(r.months, 2);
+  assert.equal(r.partial, false);
+  assert.equal(r.avgSpend, 17);
+  assert.deepEqual([r.rows[0].avgQty, r.rows[0].avgPurchases, r.rows[0].thisMonth], [24, 1.5, 12]);
+  const first = g.monthlyAverages([buy("2026-12", null)], "2026-12");
+  assert.equal(first.partial, true);
+  assert.equal(first.rows[0].avgQty, 1);
+});

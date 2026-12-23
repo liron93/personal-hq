@@ -16,6 +16,7 @@ import {
   groceryAlerts, INSUFFICIENT_DATA,
   knownStores, logReceipt, updateReceiptImages, removeReceiptRecord, storeTotals, mostPurchasedProducts, mostPurchasedCategories, cheapestStoreSeen,
   monthlyProductBreakdown, nowMonth,
+  categoriesOf, addCategory, removeCategory, parseQuickEntry, pastQuantities, monthlyAverages, MAX_CATEGORY_NAME,
   productDisplayName, isGenericIdentity, productHistory, productPriceSummary, knownProducts, identityMismatchWarning, findSimilarProduct, productKey, productMergeCandidates, mergeProductIdentity, rememberedCategory,
 } from "./grocery-model";
 import { addVoucher, updateVoucher, removeVoucher, remainingAmount, sortVouchers, totalRemaining } from "./vouchers-model";
@@ -87,19 +88,29 @@ function Pill({ color, children }) {
 /** בורר כמות עם +/- בשורה עצמה - במקום שדה כמות (וגם יחידה, שהוסרה) שהיו רק בלשונית
     העריכה שנפתחת; פידבק מפורש שזה לא נוח. ברירת המחדל המוצגת היא 1 (גם כש-item.qty
     עדיין null בפועל) - לא יורד מתחת ל-1 מהכפתורים (למחוק פריט שלא רוצים יותר, לא "0"). */
-function QtyStepper({ qty, onChange }) {
+function QtyStepper({ qty, onChange, past = [] }) {
   const value = qty ?? 1;
+  // אפשר להקליד מספר ישירות (18 ביצים בלי 17 לחיצות), או לבחור כמות שכבר קניתם בעבר.
+  const [draft, setDraft] = useState(null);
+  const commit = () => { const n = Math.floor(toN(draft)); setDraft(null); if (n >= 1 && n !== value) onChange(n); };
+  const chips = past.filter(n => n > 1 && n !== value);
   return (
     <div onClick={e => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 4 }}>
       <button type="button" aria-label="הפחתת כמות" disabled={value <= 1} onClick={() => onChange(value - 1)}
         style={{ width: 22, height: 22, border: `1px solid ${LINE}`, background: "transparent", borderRadius: 2, fontSize: 14, lineHeight: 1, color: value <= 1 ? MUTED : INK, opacity: value <= 1 ? 0.5 : 1, cursor: value <= 1 ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
         −
       </button>
-      <span style={{ fontSize: 13, minWidth: 16, textAlign: "center" }}>{value}</span>
+      <input aria-label="כמות" inputMode="numeric" value={draft ?? value} onFocus={e => { setDraft(String(value)); e.target.select(); }}
+        onChange={e => setDraft(e.target.value)} onBlur={() => draft !== null && commit()} onKeyDown={e => { if (e.key === "Enter") e.target.blur(); }}
+        style={{ width: 34, height: 22, border: `1px solid ${LINE}`, borderRadius: 2, textAlign: "center", fontSize: 16, fontFamily: "inherit", padding: 0, background: "transparent", color: INK }} />
       <button type="button" aria-label="הוספת כמות" onClick={() => onChange(value + 1)}
         style={{ width: 22, height: 22, border: `1px solid ${LINE}`, background: "transparent", borderRadius: 2, fontSize: 14, lineHeight: 1, color: INK, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
         +
       </button>
+      {chips.map(n => (
+        <button key={n} type="button" onClick={() => onChange(n)} aria-label={`כמות ${n}, כמו בקנייה קודמת`}
+          style={{ height: 22, padding: "0 8px", border: `1px dashed ${LINE}`, background: "transparent", borderRadius: 11, fontSize: 12, color: MUTED, cursor: "pointer", fontFamily: "inherit" }}>{n}</button>
+      ))}
     </div>
   );
 }
@@ -161,7 +172,7 @@ function ProductCard({ identity, history, onClose }) {
   );
 }
 
-function ItemRow({ item, onUpdate, onDelete, onPurchase, onRestore, purchased, lastPromo, history }) {
+function ItemRow({ categories, item, onUpdate, onDelete, onPurchase, onRestore, purchased, lastPromo, history }) {
   const [showCard, setShowCard] = useState(false);
   const [open, setOpen] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -234,7 +245,7 @@ function ItemRow({ item, onUpdate, onDelete, onPurchase, onRestore, purchased, l
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
             <Pill color={INK}>{item.category}</Pill>
             {!purchased && <Pill color={PRIORITY_COLOR[item.priority] || MUTED}>{item.priority}</Pill>}
-            {!purchased && <QtyStepper qty={item.qty} onChange={q => onUpdate(item.id, { qty: q })} />}
+            {!purchased && <QtyStepper qty={item.qty} past={pastQuantities(history, item)} onChange={q => onUpdate(item.id, { qty: q })} />}
             {purchased && item.price != null && <Pill color={GREEN}>{ils(item.price)}</Pill>}
             {purchased && item.store && <Pill color={MUTED}>{item.store}</Pill>}
             {promoInfo && (
@@ -272,7 +283,7 @@ function ItemRow({ item, onUpdate, onDelete, onPurchase, onRestore, purchased, l
           <div>
             <div style={{ fontSize: 11, color: MUTED, marginBottom: 3 }}>קטגוריה</div>
             <select value={item.category} onChange={e => onUpdate(item.id, { category: e.target.value })} className="hq-field" style={{ ...inputStyle, width: "100%" }}>
-              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              {categories.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <div>
@@ -358,13 +369,14 @@ function QuickAdd({ items, names, recent, onQuickAdd, onOpenForm }) {
   const [name, setName] = useState("");
   // אזהרה לפני הוספה כפולה בטעות, במקום ליצור שורה כפולה בשקט - פידבק מפורש. חוסמת
   // בפועל (submit לא מוסיף) - הכפילות עצמה עדיין קיימת ברשימה, מוטב לכוון לשנות כמות שם.
-  const duplicate = name.trim() ? findActiveDuplicate(items, name) : null;
+  const parsed = parseQuickEntry(name, names);
+  const duplicate = name.trim() ? findActiveDuplicate(items, parsed.name) : null;
   const submit = () => { if (!name.trim() || duplicate) return; onQuickAdd(name); setName(""); };
   return (
     <section className={css.quickCapture}>
       <label htmlFor="grocery-quick-add">להוסיף לרשימה</label>
       <div className={css.quickCaptureRow}>
-        <NameSuggest names={names} className="hq-field" placeholder="הוסיפו פריט ולחצו Enter…" value={name}
+        <NameSuggest names={names} className="hq-field" placeholder="פריט, למשל: ביצים 18" value={name}
           id="grocery-quick-add" onChange={setName} onPick={setName} onEnter={submit}
           style={{ ...inputStyle, minWidth: 0 }} />
         <button onClick={submit} aria-label="הוסף פריט" className={css.quickAddButton}>
@@ -374,15 +386,16 @@ function QuickAdd({ items, names, recent, onQuickAdd, onOpenForm }) {
           פרטים
         </button>
       </div>
+      {!duplicate && parsed.qty && <p style={{ color: MUTED, fontSize: 12, margin: "6px 0 0" }}>יתווסף: {parsed.name} × {parsed.qty}</p>}
       {duplicate && <p role="alert" style={{ color: RUST, fontSize: 12, margin: "6px 0 0" }}>"{duplicate.name}" כבר קיים ברשימה - אפשר לשנות כמות בשורה הקיימת במקום להוסיף שוב.</p>}
       {recent.length > 0 && <div className={css.recentItems}><span>קניתם לאחרונה:</span>{recent.map(item => <button key={item} type="button" onClick={() => onQuickAdd(item)} disabled={Boolean(findActiveDuplicate(items, item))}>{item}</button>)}</div>}
     </section>
   );
 }
 
-function FullAddForm({ dict, items, history, known, names, onAdd, onClose }) {
+function FullAddForm({ categories, customCategories, dict, items, history, known, names, onAdd, onClose }) {
   const [f, setF] = useState({ name: "", qty: "", category: "", priority: "רגיל", note: "", brand: "", variant: "" });
-  const detected = f.name.trim() ? rememberedCategory({ items, history }, f.name) || detectCategory(f.name, dict) : "";
+  const detected = f.name.trim() ? rememberedCategory({ items, history, customCategories }, f.name) || detectCategory(f.name, dict, categories) : "";
   const duplicate = f.name.trim() ? findActiveDuplicate(items, f.name, { brand: f.brand, variant: f.variant }) : null;
   // דווח (Liron): אותו מוצר נרשם בכמה ניסוחים ("אפונה עדינה" מול "אפונה עדינה קפואה")
   // ופוצל בטעות להיסטוריות נפרדות. לא ממזגים בשקט - רק מציעים, עם אישור מפורש.
@@ -414,7 +427,7 @@ function FullAddForm({ dict, items, history, known, names, onAdd, onClose }) {
           <div style={{ fontSize: 11, color: MUTED, marginBottom: 3 }}>קטגוריה {f.category ? "" : detected && `(זוהה אוטומטית: ${detected})`}</div>
           <select value={f.category} onChange={e => setF(s => ({ ...s, category: e.target.value }))} className="hq-field" style={{ ...inputStyle, width: "100%" }}>
             <option value="">זיהוי אוטומטי</option>
-            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            {categories.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div>
@@ -433,22 +446,96 @@ function FullAddForm({ dict, items, history, known, names, onAdd, onClose }) {
   );
 }
 
+// קיפול הקטגוריות הוא העדפה של המכשיר (לא משותף): מה שאני מקפל לא משנה את מה שבן/בת הזוג רואים.
+const COLLAPSED_KEY = "household-collapsed-v1";
+function useCollapsed() {
+  const [list, setList] = useState(() => {
+    try { const v = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY)); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  const save = fn => setList(prev => {
+    const next = fn(prev);
+    try { window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next)); } catch { /* אחסון חסום: הקיפול נשמר רק עד הרענון */ }
+    return next;
+  });
+  return [list, c => save(p => (p.includes(c) ? p.filter(x => x !== c) : [...p, c])), all => save(() => all), c => save(p => p.filter(x => x !== c))];
+}
+
+function CategoryManager({ custom, categories, onAdd, onRemove }) {
+  const [name, setName] = useState("");
+  const [confirm, setConfirm] = useState(null);
+  const exists = categories.includes(name.trim());
+  const submit = () => { if (!name.trim() || exists) return; onAdd(name); setName(""); };
+  return (
+    <div style={{ ...cardStyle, padding: 14, display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input className="hq-field" aria-label="שם קטגוריה חדשה" placeholder="קטגוריה חדשה, למשל: מאפים" maxLength={MAX_CATEGORY_NAME} value={name}
+          onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} style={{ ...inputStyle, flex: 1, minWidth: 0, fontSize: 16 }} />
+        <button type="button" onClick={submit} disabled={!name.trim() || exists} className={css.toolbarButton}>הוספה</button>
+      </div>
+      {exists && <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>הקטגוריה כבר קיימת.</p>}
+      {custom.map(c => (
+        <div key={c.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 14 }}>
+          <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>{c.name}</span>
+          {confirm === c.name
+            ? <button type="button" onClick={() => { onRemove(c.name); setConfirm(null); }} className={css.toolbarButton} style={{ color: RUST }}>למחוק? הפריטים יעברו ל"אחר"</button>
+            : <button type="button" onClick={() => setConfirm(c.name)} aria-label={`מחיקת הקטגוריה ${c.name}`} className={css.toolbarButton}><X size={14} /></button>}
+        </div>
+      ))}
+      <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>כדי להעביר פריט לקטגוריה: פתחו אותו ובחרו קטגוריה. בפעם הבאה הוא ייכנס אליה לבד.</p>
+    </div>
+  );
+}
+
+function MonthlyAverages({ history }) {
+  const [all, setAll] = useState(false);
+  const data = monthlyAverages(history);
+  const rows = all ? data.rows : data.rows.slice(0, 15);
+  return (
+    <>
+      <Sec title="ממוצע חודשי" />
+      <div style={cardStyle}>
+        {data.rows.length === 0 && <div style={{ padding: "6px 0", fontSize: 13, color: MUTED }}>{INSUFFICIENT_DATA} — סמנו פריטים כנרכשו כדי לבנות ממוצע.</div>}
+        {data.rows.length > 0 && <div style={{ fontSize: 12, color: MUTED, padding: "6px 0" }}>
+          {data.partial ? "עדיין אין חודש מלא של נתונים, לכן זה לפי החודש הנוכחי בלבד." : `לפי ${data.months === 1 ? "חודש מלא אחד" : `${data.months} חודשים מלאים`}.`}
+          {data.avgSpend != null && ` הוצאה מתועדת בממוצע: ${ils(data.avgSpend)} בחודש.`}
+        </div>}
+        {rows.map(r => (
+          <div key={r.key} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0", borderBottom: `1px solid ${LINE}`, fontSize: 13 }}>
+            <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>{r.name}</span>
+            <span style={{ color: MUTED, flexShrink: 0, textAlign: "left" }}>{r.avgQty} יח׳ · {r.avgPurchases} קניות{!data.partial && ` · החודש: ${r.thisMonth}`}</span>
+          </div>
+        ))}
+        {data.rows.length > 15 && <button type="button" onClick={() => setAll(a => !a)} className={css.toolbarButton} style={{ margin: "8px 0" }}>{all ? "הצג פחות" : `הצג הכל (${data.rows.length})`}</button>}
+      </div>
+    </>
+  );
+}
+
 function ShoppingList({ g, setGrocery }) {
   const [filter, setFilter] = useState("need");
   const [view, setView] = useState("route"); // route (מסלול קנייה) | flat (רשימה שטוחה)
   const [showFullForm, setShowFullForm] = useState(false);
 
+  const [showCategories, setShowCategories] = useState(false);
+  const [collapsed, toggleCategory, setAllCollapsed, expandCategory] = useCollapsed();
+  const categories = categoriesOf(g);
+
   const patch = fn => setGrocery(fn);
-  const onQuickAdd = name => patch(prev => quickAddItem(prev, name));
+  // פריט שנוסף לקטגוריה מקופלת פותח אותה, כדי שלא ייראה כאילו ההוספה לא עבדה.
+  const onQuickAdd = name => {
+    const added = quickAddItem(g, name).items[g.items.length];
+    if (added) expandCategory(added.category);
+    patch(prev => quickAddItem(prev, name));
+  };
   // בחירת קטגוריה ידנית (בטופס המלא) "מלמדת" את המילון האוטומטי לפעם הבאה — זה מה שהופך אותו לעריכה.
   const onAdd = fields => patch(prev => {
     const next = addItem(prev, fields);
-    return fields.category ? { ...next, categoryDict: addCategoryKeyword(next.categoryDict, fields.name, fields.category) } : next;
+    return fields.category ? { ...next, categoryDict: addCategoryKeyword(next.categoryDict, fields.name, fields.category, categoriesOf(prev)) } : next;
   });
   const onUpdate = (id, p) => patch(prev => {
     const next = updateItem(prev, id, p);
     const item = p.category && prev.items.find(i => i.id === id);
-    return item ? { ...next, categoryDict: addCategoryKeyword(next.categoryDict, item.name, p.category) } : next;
+    return item ? { ...next, categoryDict: addCategoryKeyword(next.categoryDict, item.name, p.category, categoriesOf(prev)) } : next;
   });
   const onDelete = id => patch(prev => removeItem(prev, id));
   const onPurchase = id => patch(prev => markPurchased(prev, id));
@@ -457,7 +544,8 @@ function ShoppingList({ g, setGrocery }) {
 
   const entries = filterEntries(g, filter);
   const activeCount = g.items.length;
-  const routeGroups = groupByRoute(g.items);
+  const routeGroups = groupByRoute(g.items, categories);
+  const allCollapsed = routeGroups.length > 0 && routeGroups.every(x => collapsed.includes(x.category));
   const productNames = [...new Set(knownProducts(g).map(p => p.name))];
   const recentItems = [...g.history].sort((a,b) => String(b.purchasedAt||"").localeCompare(String(a.purchasedAt||""))).reduce((names,item) => item.name && !names.includes(item.name) ? [...names,item.name] : names,[]).slice(0,6);
 
@@ -469,7 +557,7 @@ function ShoppingList({ g, setGrocery }) {
       </section>
 
       <QuickAdd items={g.items} names={productNames} recent={recentItems} onQuickAdd={onQuickAdd} onOpenForm={() => setShowFullForm(s => !s)} />
-      {showFullForm && <FullAddForm dict={g.categoryDict} items={g.items} history={g.history} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
+      {showFullForm && <FullAddForm categories={categories} customCategories={g.customCategories} dict={g.categoryDict} items={g.items} history={g.history} known={knownProducts(g)} names={productNames} onAdd={onAdd} onClose={() => setShowFullForm(false)} />}
       <datalist id="household-known-stores">{knownStores(g).map(s => <option key={s} value={s} />)}</datalist>
 
       <div className={css.listToolbar}>
@@ -480,24 +568,32 @@ function ShoppingList({ g, setGrocery }) {
         <button onClick={() => setView(v => (v === "route" ? "flat" : "route"))} style={{ fontSize: 12, border: `1px solid ${LINE}`, background: "transparent", borderRadius: 2, padding: "0 10px", height: 34, cursor: "pointer", fontFamily: "inherit" }}>
           {view === "route" ? "תצוגה: לפי מסלול קנייה" : "תצוגה: רשימה שטוחה"}
         </button>
+        {filter === "need" && view === "route" && routeGroups.length > 1 && (
+          <button type="button" onClick={() => setAllCollapsed(allCollapsed ? [] : routeGroups.map(x => x.category))} className={css.toolbarButton}>{allCollapsed ? "פתח הכל" : "כווץ הכל"}</button>
+        )}
+        <button type="button" onClick={() => setShowCategories(s => !s)} aria-expanded={showCategories} className={css.toolbarButton}>קטגוריות</button>
       </div>
+      {showCategories && <CategoryManager custom={g.customCategories || []} categories={categories} onAdd={n => patch(prev => addCategory(prev, n))} onRemove={n => patch(prev => removeCategory(prev, n))} />}
 
       {filter === "need" && view === "route" ? (
         routeGroups.length === 0 ? (
           <div style={{ ...cardStyle, padding: 16, fontSize: 14, color: MUTED, lineHeight: 1.7 }}>אין פריטים ברשימה. הוסיפו פריט למעלה.</div>
         ) : routeGroups.map(({ category, items }) => (
           <div key={category} style={{ marginBottom: 4 }}>
-            <Sec title={category} />
-            <div style={{ ...cardStyle, borderRadius: 14, boxShadow: "0 3px 12px rgba(16,24,40,.06)" }}>
-              {items.map(item => <ItemRow key={item.id} item={item} purchased={false} onUpdate={onUpdate} onDelete={onDelete} onPurchase={onPurchase} onRestore={onRestore} lastPromo={lastPromoForProduct(g.history, item)} history={g.history} />)}
-            </div>
+            <button type="button" className={css.categoryHeader} aria-expanded={!collapsed.includes(category)} onClick={() => toggleCategory(category)}>
+              <ChevronDown size={16} style={{ transform: collapsed.includes(category) ? "rotate(90deg)" : "none" }} />
+              <span>{category}</span><b>{items.length}</b>
+            </button>
+            {!collapsed.includes(category) && <div style={{ ...cardStyle, borderRadius: 14, boxShadow: "0 3px 12px rgba(16,24,40,.06)" }}>
+              {items.map(item => <ItemRow key={item.id} categories={categories} item={item} purchased={false} onUpdate={onUpdate} onDelete={onDelete} onPurchase={onPurchase} onRestore={onRestore} lastPromo={lastPromoForProduct(g.history, item)} history={g.history} />)}
+            </div>}
           </div>
         ))
       ) : (
         <div style={{ ...cardStyle, borderRadius: 14, boxShadow: "0 3px 12px rgba(16,24,40,.06)" }}>
           {entries.length === 0 && <div style={{ padding: 16, fontSize: 14, color: MUTED, lineHeight: 1.7 }}>אין פריטים להצגה בפילטר הזה.</div>}
           {entries.map(item => (
-            <ItemRow key={`${item.purchased ? "h" : "i"}-${item.id}`} item={item} purchased={item.purchased}
+            <ItemRow key={`${item.purchased ? "h" : "i"}-${item.id}`} categories={categories} item={item} purchased={item.purchased}
               onUpdate={item.purchased ? onUpdatePurchased : onUpdate} onDelete={onDelete} onPurchase={onPurchase} onRestore={onRestore}
               lastPromo={item.purchased ? null : lastPromoForProduct(g.history, item)} history={g.history} />
           ))}
@@ -1039,6 +1135,8 @@ function ByStore({ g, setGrocery }) {
     <div>
       <h3 style={{ margin: "0 0 10px", fontSize: 18 }}>היסטוריית הזמנות</h3>
       <p style={{ fontSize: 13, color: MUTED, margin: "0 0 14px" }}>מה קניתם החודש, כמה פעמים, וכמה זה עלה — ואיפה הכי כדאי לקנות כל מוצר, לפי מה שתועד בפועל.</p>
+
+      <MonthlyAverages history={g.history} />
 
       <ProductMergeTool g={g} setGrocery={setGrocery} />
 
