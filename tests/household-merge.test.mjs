@@ -82,3 +82,9 @@ test("שדות כלליים ומילון קטגוריות ממוזגים; שוב
   assert.deepEqual(Object.keys(out.categoryDict).sort(), ["ביצים", "חלב", "לחם"].sort());
   assert.deepEqual(out.vouchers.map(v => v.id).sort(), ["v1", "v2"]);
 });
+
+test("categories added on both phones are both kept", () => {
+  const base = { items: [], customCategories: [] };
+  const out = mergeHousehold(base, { items: [], customCategories: [{ id: "a", name: "מאפים" }] }, { items: [], customCategories: [{ id: "b", name: "מעדניה" }] });
+  assert.deepEqual(out.customCategories.map(c => c.name).sort(), ["מאפים", "מעדניה"]);
+});

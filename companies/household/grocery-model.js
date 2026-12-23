@@ -20,6 +20,31 @@ export const CATEGORIES = Object.freeze([
   "אחר",
 ]);
 export const FALLBACK_CATEGORY = "אחר";
+export const MAX_CATEGORY_NAME = 30;
+
+/** כל הקטגוריות לפי סדר מסלול הקנייה: ברירת המחדל, אחריהן אלה שהמשתמשים הוסיפו, ו"אחר" תמיד אחרון. */
+export function categoriesOf(state) {
+  const custom = (state?.customCategories || []).map(c => String(c?.name || "").trim()).filter(n => n && !CATEGORIES.includes(n));
+  if (!custom.length) return CATEGORIES;
+  return [...CATEGORIES.filter(c => c !== FALLBACK_CATEGORY), ...new Set(custom), FALLBACK_CATEGORY];
+}
+
+export function addCategory(state, name) {
+  const n = String(name || "").trim().replace(/\s+/g, " ");
+  if (!n || n.length > MAX_CATEGORY_NAME || categoriesOf(state).includes(n)) return state;
+  return { ...state, customCategories: [...(state.customCategories || []), { id: uid(), name: n, createdAt: new Date().toISOString() }] };
+}
+
+/** מוחקת רק קטגוריה שנוספה ידנית. פריטים פעילים שהיו בה עוברים ל"אחר"; ההיסטוריה לא נוגעים בה. */
+export function removeCategory(state, name) {
+  if (!(state.customCategories || []).some(c => c.name === name)) return state;
+  const now = new Date().toISOString();
+  return {
+    ...state,
+    customCategories: state.customCategories.filter(c => c.name !== name),
+    items: (state.items || []).map(i => (i.category === name ? { ...i, category: FALLBACK_CATEGORY, categoryAuto: true, updatedAt: now } : i)),
+  };
+}
 
 export const PRIORITIES = Object.freeze(["רגיל", "חשוב", "דחוף"]);
 const PRIORITY_WEIGHT = { "דחוף": 2, "חשוב": 1, "רגיל": 0 };
@@ -96,14 +121,14 @@ export function productDisplayName(entry) {
 export const isGenericIdentity = entry => !norm(entry?.brand) && !norm(entry?.variant);
 
 /** קטגוריה מזוהה אוטומטית לפי שם, מהמילון (ברירת מחדל או שנערך). התאמה ראשונה, נופלת ל"אחר". */
-export function detectCategory(name, dict = DEFAULT_CATEGORY_DICT) {
+export function detectCategory(name, dict = DEFAULT_CATEGORY_DICT, categories = CATEGORIES) {
   const n = norm(name);
   if (!n) return FALLBACK_CATEGORY;
   // מילת המפתח הארוכה (הספציפית) ביותר גוברת: קטגוריה שהמשתמש לימד לשם מלא ("אבקת כביסה לתינוק") לא נבלעת
   // במילת ברירת מחדל קצרה שמופיעה קודם במילון ("כביסה").
   let best = null;
   for (const [keyword, category] of Object.entries(dict || {})) {
-    if (keyword && n.includes(keyword) && CATEGORIES.includes(category) && (!best || keyword.length > best.keyword.length)) best = { keyword, category };
+    if (keyword && n.includes(keyword) && categories.includes(category) && (!best || keyword.length > best.keyword.length)) best = { keyword, category };
   }
   return best ? best.category : FALLBACK_CATEGORY;
 }
@@ -111,9 +136,9 @@ export function detectCategory(name, dict = DEFAULT_CATEGORY_DICT) {
 /** true אם הקטגוריה היא "אחר" בלבד כי שום מילת מפתח לא תאמה (לא כי המשתמש בחר "אחר" ביודעין). */
 export const isGenuineFallback = (name, dict) => detectCategory(name, dict) === FALLBACK_CATEGORY;
 
-export function addCategoryKeyword(dict, keyword, category) {
+export function addCategoryKeyword(dict, keyword, category, categories = CATEGORIES) {
   const k = norm(keyword);
-  if (!k || !CATEGORIES.includes(category)) return dict;
+  if (!k || !categories.includes(category)) return dict;
   return { ...dict, [k]: category };
 }
 
@@ -123,18 +148,18 @@ export const isValidPositiveNumber = v => typeof v === "number" && Number.isFini
 export const isValidNonNegativeNumber = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 // ---------- פריטים ----------
-export function newGroceryItem({ name, qty = null, unit = "", category, priority = DEFAULT_PRIORITY, note = "", brand = "", variant = "", dict, remembered = null } = {}) {
+export function newGroceryItem({ name, qty = null, unit = "", category, priority = DEFAULT_PRIORITY, note = "", brand = "", variant = "", dict, remembered = null, categories = CATEGORIES } = {}) {
   const n = norm(name);
   const categoryAuto = category === undefined || category === null || category === "";
   // קטגוריה שכבר נקבעה בעבר לאותו מוצר גוברת על זיהוי לפי מילות מפתח (ראו rememberedCategory).
-  const resolvedCategory = categoryAuto ? (remembered || detectCategory(n, dict)) : category;
+  const resolvedCategory = categoryAuto ? (remembered || detectCategory(n, dict, categories)) : category;
   const now = new Date().toISOString();
   return {
     id: uid(),
     name: n,
     qty: isValidPositiveNumber(qty) ? qty : null,
     unit: norm(unit),
-    category: CATEGORIES.includes(resolvedCategory) ? resolvedCategory : FALLBACK_CATEGORY,
+    category: categories.includes(resolvedCategory) ? resolvedCategory : FALLBACK_CATEGORY,
     categoryAuto,
     priority: PRIORITIES.includes(priority) ? priority : DEFAULT_PRIORITY,
     note: norm(note),
@@ -236,23 +261,26 @@ export function findSimilarProduct(candidates, name, identity = {}) {
 export function rememberedCategory(state, name) {
   const key = canonicalNameKey(name);
   if (!key) return null;
+  const categories = categoriesOf(state);
   const when = e => String(e.updatedAt || e.purchasedAt || e.createdAt || "");
   const matches = [...(state?.items || []), ...(state?.history || [])]
-    .filter(e => e && CATEGORIES.includes(e.category) && canonicalNameKey(e.name) === key)
+    .filter(e => e && categories.includes(e.category) && canonicalNameKey(e.name) === key)
     .sort((a, b) => (a.category === FALLBACK_CATEGORY) - (b.category === FALLBACK_CATEGORY) || when(b).localeCompare(when(a)));
   return matches[0]?.category || null;
 }
 
 /** הוספה מהירה: שם בלבד (Enter), קטגוריה מהפעם הקודמת או מזוהה אוטומטית. שם ריק לא משנה כלום. */
-export function quickAddItem(state, name, dict = state?.categoryDict) {
+export function quickAddItem(state, text, dict = state?.categoryDict) {
+  const known = [...(state?.items || []), ...(state?.history || [])].map(e => e?.name);
+  const { name, qty } = parseQuickEntry(text, known);
   if (!isValidName(name)) return state;
-  const item = newGroceryItem({ name, dict, remembered: rememberedCategory(state, name) });
+  const item = newGroceryItem({ name, qty: qty ?? rememberedQty(state, name), dict, categories: categoriesOf(state), remembered: rememberedCategory(state, name) });
   return { ...state, items: [...state.items, item] };
 }
 
 export function addItem(state, fields) {
   if (!isValidName(fields?.name)) return state;
-  const item = newGroceryItem({ ...fields, dict: state?.categoryDict, remembered: rememberedCategory(state, fields.name) });
+  const item = newGroceryItem({ ...fields, qty: fields.qty ?? rememberedQty(state, fields.name, fields), dict: state?.categoryDict, categories: categoriesOf(state), remembered: rememberedCategory(state, fields.name) });
   return { ...state, items: [...state.items, item] };
 }
 
@@ -413,7 +441,7 @@ export function logReceipt(state, { store, date = new Date().toISOString().slice
   });
   const fromAdHoc = validAdHoc.map(a => ({
     id: uid(), name: norm(a.name), qty: isValidPositiveNumber(a.qty) ? a.qty : null, unit: norm(a.unit),
-    category: CATEGORIES.includes(a.category) ? a.category : rememberedCategory(state, a.name) || detectCategory(a.name, state.categoryDict), priority: DEFAULT_PRIORITY,
+    category: categoriesOf(state).includes(a.category) ? a.category : rememberedCategory(state, a.name) || detectCategory(a.name, state.categoryDict, categoriesOf(state)), priority: DEFAULT_PRIORITY,
     note: norm(a.note), brand: norm(a.brand), variant: norm(a.variant),
     price: isValidNonNegativeNumber(a.price) ? a.price : null, purchasedAt, store: receipt.store, receiptId: receipt.id,
     promo: normPromo(a.promo),
@@ -475,11 +503,11 @@ export function sortItems(items) {
 }
 
 /** קיבוץ לפי מסלול הקנייה (CATEGORIES בסדר), רק פריטים "צריך לקנות". קטגוריות ריקות לא מוצגות. */
-export function groupByRoute(items) {
+export function groupByRoute(items, categories = CATEGORIES) {
   const sorted = sortItems(items);
   // פריט עם קטגוריה לא מוכרת (נתון ישן/חיצוני) מוצג תחת "אחר" - לעולם לא נעלם מהתצוגה בזמן שהוא נספר במונה.
-  const routeOf = i => (CATEGORIES.includes(i.category) ? i.category : FALLBACK_CATEGORY);
-  return CATEGORIES.map(category => ({ category, items: sorted.filter(i => routeOf(i) === category) })).filter(g => g.items.length > 0);
+  const routeOf = i => (categories.includes(i.category) ? i.category : FALLBACK_CATEGORY);
+  return categories.map(category => ({ category, items: sorted.filter(i => routeOf(i) === category) })).filter(g => g.items.length > 0);
 }
 
 export const FILTERS = Object.freeze(["all", "need", "purchased"]);
@@ -812,4 +840,66 @@ export function groceryAlerts(state, { referenceMonth = nowMonth(), trendThresho
     });
   }
   return alerts;
+}
+
+// ---------- כמויות ----------
+/**
+ * "ביצים 18" / "18 ביצים" בהוספה מהירה = שם + כמות. רק מספר שלם 1-99 שעומד לבד בתחילת או בסוף הטקסט
+ * ("חלב 3%" או "שמן 1 ליטר" נשארים שם). טקסט שהוא בדיוק שם מוצר מוכר לא מפורק.
+ */
+export function parseQuickEntry(text, knownNames = []) {
+  const raw = String(text || "").trim().replace(/\s+/g, " ");
+  if (knownNames.includes(raw)) return { name: raw, qty: null };
+  const end = raw.match(/^(.*\S) (?:[x×] ?)?([1-9]\d?)$/);
+  if (end) return { name: end[1], qty: Number(end[2]) };
+  const start = raw.match(/^([1-9]\d?) (\S.*)$/);
+  if (start) return { name: start[2], qty: Number(start[1]) };
+  return { name: raw, qty: null };
+}
+
+/** הכמויות שנקנו בעבר מאותו מוצר, מהאחרונה (ללא כפילויות). רכישה בלי כמות = 1, כמו שמוצג ברשימה. */
+export function pastQuantities(history, identity, { limit = 3 } = {}) {
+  if (!String(identity?.name || "").trim()) return [];
+  const all = productHistory(history, identity, { limit: Infinity }).map(h => (hasValidQty(h) ? h.qty : 1));
+  return [...new Set(all)].slice(0, limit);
+}
+
+/** הכמות של הרכישה האחרונה, כברירת מחדל להוספה הבאה. null כשאין היסטוריה או כשהייתה 1. */
+export function rememberedQty(state, name, identity = {}) {
+  const [last] = pastQuantities(state?.history, { name, brand: identity.brand, variant: identity.variant });
+  return last > 1 ? last : null;
+}
+
+// ---------- ממוצע חודשי ----------
+const round1 = n => Math.round(n * 10) / 10;
+
+/**
+ * כמה קונים מכל מוצר בחודש. הממוצע על חודשים מלאים שיש בהם נתונים; כשעוד אין אף חודש מלא, לפי
+ * החודש הנוכחי בלבד (partial=true, כדי שהמסך יגיד את זה). thisMonth תמיד = מה שנקנה החודש.
+ */
+export function monthlyAverages(history, referenceMonth = nowMonth()) {
+  const valid = (history || []).filter(h => String(h?.name || "").trim() && h.purchasedAt);
+  const complete = [...new Set(valid.map(h => monthKeyOf(h.purchasedAt)))].filter(m => m < referenceMonth);
+  const partial = complete.length === 0;
+  const months = new Set(partial ? [referenceMonth] : complete);
+  const byKey = new Map();
+  let spend = 0, priced = 0;
+  for (const h of valid) {
+    const month = monthKeyOf(h.purchasedAt);
+    const counted = months.has(month);
+    if (!counted && month !== referenceMonth) continue;
+    const key = productKey(h);
+    const row = byKey.get(key) || { key, name: productDisplayName(h), category: h.category || FALLBACK_CATEGORY, qty: 0, purchases: 0, thisMonth: 0 };
+    const qty = hasValidQty(h) ? h.qty : 1;
+    if (month === referenceMonth) row.thisMonth += qty;
+    if (counted) {
+      row.qty += qty; row.purchases += 1;
+      if (hasValidPrice(h)) { spend += h.price; priced += 1; }
+    }
+    byKey.set(key, row);
+  }
+  const rows = [...byKey.values()]
+    .map(r => ({ key: r.key, name: r.name, category: r.category, thisMonth: r.thisMonth, avgQty: round1(r.qty / months.size), avgPurchases: round1(r.purchases / months.size) }))
+    .sort((a, b) => b.avgPurchases - a.avgPurchases || b.avgQty - a.avgQty || a.name.localeCompare(b.name, "he"));
+  return { months: months.size, partial, avgSpend: priced ? Math.round(spend / months.size) : null, rows };
 }

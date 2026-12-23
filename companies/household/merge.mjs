@@ -4,7 +4,7 @@
 // כאן לא זורקים אף צד: אוספים עם מזהה (items/history/receipts/vouchers) ממוזגים לפי id, ושדות
 // בתוך פריט ממוזגים לפי מי שינה אותם מאז ה-base. קובץ טהור (בלי React/Supabase), נבדק ב-node:test.
 
-const COLLECTIONS = ["items", "history", "receipts", "vouchers"];
+const COLLECTIONS = ["items", "history", "receipts", "vouchers", "customCategories"];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const byId = list => new Map((Array.isArray(list) ? list : []).filter(x => x && x.id != null).map(x => [x.id, x]));
 const stamp = x => String(x?.updatedAt || x?.createdAt || "");
