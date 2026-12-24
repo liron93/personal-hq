@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ShoppingBasket, ChevronDown, Plus, Receipt, Store, X, ScanLine, Tag, Ticket, Eye, EyeOff, History, RefreshCw } from "lucide-react"; // RotateCcw הוסר - הצ'קבוקס מבטל סימון כשמסירים ✓
+import { ShoppingBasket, ChevronDown, Plus, Receipt, Store, X, ScanLine, Tag, Ticket, Eye, EyeOff, History, RefreshCw, Settings } from "lucide-react"; // RotateCcw הוסר - הצ'קבוקס מבטל סימון כשמסירים ✓
 import { INK, BG, GREEN, RUST, AMBER, MUTED, LINE, cardStyle, inputStyle, tabBtn } from "@/lib/theme";
 import { apiFetch, apiErrorMessage } from "@/lib/api-client.mjs";
 import { toN } from "@/lib/format";
@@ -473,6 +473,8 @@ function CategoryManager({ custom, categories, onAdd, onRemove }) {
         <button type="button" onClick={submit} disabled={!name.trim() || exists} className={css.toolbarButton}>הוספה</button>
       </div>
       {exists && <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>הקטגוריה כבר קיימת.</p>}
+      <Sec title="קטגוריות שהוספתם" />
+      {custom.length === 0 && <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>עוד לא הוספתם קטגוריות.</p>}
       {custom.map(c => (
         <div key={c.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 14 }}>
           <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>{c.name}</span>
@@ -482,6 +484,8 @@ function CategoryManager({ custom, categories, onAdd, onRemove }) {
         </div>
       ))}
       <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>כדי להעביר פריט לקטגוריה: פתחו אותו ובחרו קטגוריה. בפעם הבאה הוא ייכנס אליה לבד.</p>
+      <Sec title="קטגוריות קבועות" />
+      <p style={{ fontSize: 13, color: MUTED, margin: 0, lineHeight: 1.7 }}>{categories.filter(c => !custom.some(x => x.name === c)).join(" · ")}</p>
     </div>
   );
 }
@@ -516,7 +520,6 @@ function ShoppingList({ g, setGrocery }) {
   const [view, setView] = useState("route"); // route (מסלול קנייה) | flat (רשימה שטוחה)
   const [showFullForm, setShowFullForm] = useState(false);
 
-  const [showCategories, setShowCategories] = useState(false);
   const [collapsed, toggleCategory, setAllCollapsed, expandCategory] = useCollapsed();
   const categories = categoriesOf(g);
 
@@ -571,9 +574,7 @@ function ShoppingList({ g, setGrocery }) {
         {filter === "need" && view === "route" && routeGroups.length > 1 && (
           <button type="button" onClick={() => setAllCollapsed(allCollapsed ? [] : routeGroups.map(x => x.category))} className={css.toolbarButton}>{allCollapsed ? "פתח הכל" : "כווץ הכל"}</button>
         )}
-        <button type="button" onClick={() => setShowCategories(s => !s)} aria-expanded={showCategories} className={css.toolbarButton}>קטגוריות</button>
       </div>
-      {showCategories && <CategoryManager custom={g.customCategories || []} categories={categories} onAdd={n => patch(prev => addCategory(prev, n))} onRemove={n => patch(prev => removeCategory(prev, n))} />}
 
       {filter === "need" && view === "route" ? (
         routeGroups.length === 0 ? (
@@ -1367,7 +1368,7 @@ const HOUSEHOLD_SYNC = { merge: mergeHousehold, refreshMs: 15000 };
 
 export default function Household() {
   const { data: d, setData: setD, ready, reload, status, sync, syncError, retrySync, shared } = useStore(STORE_KEY, INIT, HOUSEHOLD_SYNC);
-  const [sub, setSub] = useState("list"); // list | receipt | byStore | savings | vouchers
+  const [sub, setSub] = useState("list"); // list | receipt | byStore | savings | vouchers | manage
 
   // תאימות אחורה: משלים שדות חסרים בנתונים ישנים בלי לדרוס שום דבר קיים.
   useEffect(() => {
@@ -1398,6 +1399,7 @@ export default function Household() {
         <button onClick={() => setSub("byStore")} className={sub === "byStore" ? css.navActive : ""}><Store size={16} />היסטוריה</button>
         <button onClick={() => setSub("savings")} className={sub === "savings" ? css.navActive : ""}>חיסכון</button>
         <button onClick={() => setSub("vouchers")} className={sub === "vouchers" ? css.navActive : ""}><Ticket size={16} />שוברים</button>
+        <button onClick={() => setSub("manage")} className={sub === "manage" ? css.navActive : ""}><Settings size={16} />ניהול</button>
         {/* דווח: לירון באמצע קניות, ליאור מוסיפה פריט לרשימה המשותפת - לא רואה את זה בלי
             לרענן את הדף. useStore כבר חושף reload() (היה קיים, לא היה מחובר לאף כפתור) -
             טוען מחדש מה-ענן בלי לרפרש את כל האתר. */}
@@ -1415,6 +1417,7 @@ export default function Household() {
       {sub === "byStore" && <ByStore g={g} setGrocery={setD} />}
       {sub === "savings" && <Savings g={g} setGrocery={setD} />}
       {sub === "vouchers" && <Vouchers g={g} setGrocery={setD} />}
+      {sub === "manage" && <CategoryManager custom={g.customCategories || []} categories={categoriesOf(g)} onAdd={n => setD(prev => addCategory(prev, n))} onRemove={n => setD(prev => removeCategory(prev, n))} />}
     </div>
   );
 }
